@@ -41,6 +41,7 @@ Frontend estático en GitHub Pages y Firebase (plan Spark gratuito) con Firestor
 
 ## Uso diario
 
+- **Bebidas**: en *Ajustes → Bebidas y precios* se pueden añadir, ocultar y borrar. Solo se puede borrar una bebida que nadie tenga apuntada; si ya la tiene alguien, se oculta.
 - **Corregir un error**: *Historial* → *Anular*. Si alguien no tiene móvil, se le apunta desde *Historial → Apuntar a alguien*.
 - **Cerrar el día**: *Cuentas* → elige el día → *Descargar CSV* para tener una copia fuera.
 - **El año que viene**: *Ajustes → Temporadas* → crear "Navidad 2027", copiando las bebidas, y actualizar los precios.

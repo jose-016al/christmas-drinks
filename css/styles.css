@@ -67,6 +67,7 @@ body.con-nav main { padding-bottom: 120px; }
 .btn.peligro { background: transparent; color: var(--pay); border-color: var(--bd); }
 .btn.peligro.seguro { background: var(--rojo); color: #fff; border-color: var(--rojo); }
 .btn.mini { min-height: 40px; padding: 0 12px; font-size: 14px; }
+.btn.icono.seguro { width: auto; padding: 0 12px; }
 .btn.icono { width: 44px; padding: 0; background: transparent; border-color: transparent; color: var(--mute); }
 .btn svg { flex: none; }
 

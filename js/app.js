@@ -2,7 +2,7 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/11.1.0/firebas
 import { getAuth, signInAnonymously, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.1.0/firebase-auth.js";
 import {
   initializeFirestore, getFirestore, persistentLocalCache, persistentMultipleTabManager,
-  doc, getDoc, setDoc, updateDoc, collection, query, where, onSnapshot,
+  doc, getDoc, setDoc, updateDoc, deleteDoc, collection, query, where, onSnapshot,
   writeBatch, serverTimestamp,
 } from "https://www.gstatic.com/firebasejs/11.1.0/firebase-firestore.js";
 import { firebaseConfig, bebidasIniciales, ZONA, SEGUNDOS_DESHACER, SEGUNDOS_BLOQUEO, MINUTOS_DUPLICADO } from "./config.js";
@@ -503,7 +503,7 @@ function pintarHistorial() {
   const lista = S.taps.filter((t) => S.hPersona === "todos" || t.pid === S.hPersona).slice(0, 300);
   $("#h-lista").innerHTML = lista.map((t) => `<li class="${t.undone ? "anulado" : ""}">
       <span class="quien"><span class="avatar">${esc(inicial(nombre(t.pid)))}</span>
-        <span class="dos"><span><b>${esc(nombre(t.pid))}</b> · ${esc(S.drinks[t.did]?.name ?? "Bebida")}</span>
+        <span class="dos"><span><b>${esc(nombre(t.pid))}</b> · ${esc(S.drinks[t.did]?.name ?? "bebida borrada")}</span>
         <small>${esc(cuando(t))}${t.by && t.by !== t.pid ? " · apuntó " + esc(nombre(t.by)) : ""}</small></span></span>
       <button class="btn mini ${t.undone ? "suave" : "peligro"}" data-tap="${esc(t.id)}" data-undone="${t.undone ? 1 : 0}">${t.undone ? "Recuperar" : "Anular"}</button>
     </li>`).join("") || '<li class="sub">Sin toques todavía.</li>';
@@ -577,6 +577,7 @@ function pintarAjustes() {
       <button class="btn icono" data-acc="ocultar" aria-label="${b.hidden ? "Mostrar" : "Ocultar"} ${esc(b.name)}">${b.hidden
         ? '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3l18 18M10.6 5.1A9.7 9.7 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3.2 4.1M6.1 6.1A17 17 0 0 0 2 12s3.5 7 10 7a9.6 9.6 0 0 0 5.4-1.6"/></svg>'
         : '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>'}</button>
+      ${validos().some((t) => t.did === b.id) ? "" : `<button class="btn icono" data-acc="borrar" aria-label="Borrar ${esc(b.name)}"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button>`}
     </div>`).join("") : '<p class="sub" style="padding:16px">Crea antes una temporada.</p>';
 
   // Temporadas
@@ -659,10 +660,14 @@ $("#aj-personas").addEventListener("click", async (e) => {
 // Confirmación en dos toques (los diálogos del navegador molestan en el móvil).
 function confirmar(boton, texto) {
   if (boton.classList.contains("seguro")) return true;
-  const antes = boton.textContent;
+  const antes = boton.innerHTML, eraPeligro = boton.classList.contains("peligro");
   boton.classList.add("seguro", "peligro");
   boton.textContent = texto;
-  setTimeout(() => { boton.classList.remove("seguro"); boton.textContent = antes; }, 3500);
+  setTimeout(() => {
+    boton.classList.remove("seguro");
+    if (!eraPeligro) boton.classList.remove("peligro");
+    boton.innerHTML = antes;
+  }, 3500);
   return false;
 }
 
@@ -701,6 +706,17 @@ $("#aj-bebidas").addEventListener("change", (e) => {
   }
 });
 $("#aj-bebidas").addEventListener("click", (e) => {
+  const borrar = e.target.closest("[data-acc=borrar]");
+  if (borrar) {
+    const did = borrar.closest(".fila-bebida").dataset.did;
+    // Solo se puede borrar si nadie la tiene apuntada; si no, hay que ocultarla.
+    if (validos().some((t) => t.did === did)) return toast("No se puede borrar", { sub: "Alguien ya la tiene apuntada. Puedes ocultarla." });
+    if (!confirmar(borrar, "¿Borrar?")) return;
+    const nombreB = S.drinks[did]?.name ?? "Bebida";
+    return deleteDoc(doc(fs, "seasons", S.season, "drinks", did))
+      .then(() => toast(nombreB + " borrada"))
+      .catch((er) => toast("Error", { sub: er.code }));
+  }
   const b = e.target.closest("[data-acc=ocultar]");
   if (!b) return;
   const did = b.closest(".fila-bebida").dataset.did;
