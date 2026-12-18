@@ -5,7 +5,7 @@ import {
   doc, getDoc, setDoc, updateDoc, collection, query, where, onSnapshot,
   writeBatch, serverTimestamp,
 } from "https://www.gstatic.com/firebasejs/11.1.0/firebase-firestore.js";
-import { firebaseConfig, bebidasIniciales, ZONA, SEGUNDOS_DESHACER } from "./config.js";
+import { firebaseConfig, bebidasIniciales, ZONA, SEGUNDOS_DESHACER, SEGUNDOS_BLOQUEO, MINUTOS_DUPLICADO } from "./config.js";
 
 /* ---------- Firebase ---------- */
 const app = initializeApp(firebaseConfig);
@@ -30,18 +30,28 @@ const nuevoToken = () => aleatorio(18); // 144 bits
 const nuevoId = () => aleatorio(8).replace(/[-_]/g, "x");
 const diaDe = (d) => d.toLocaleDateString("sv-SE", { timeZone: ZONA }); // AAAA-MM-DD
 const hoy = () => diaDe(new Date());
+const ayer = () => diaDe(new Date(Date.now() - 864e5));
 const fmtDia = (s) => new Date(s + "T12:00:00").toLocaleDateString("es-ES", { weekday: "long", day: "numeric", month: "long" });
+const fmtDiaCorto = (s) => s === hoy() ? "Hoy" : s === ayer() ? "Ayer"
+  : new Date(s + "T12:00:00").toLocaleDateString("es-ES", { weekday: "short", day: "numeric" }).replace(/^./, (c) => c.toUpperCase());
 const fmtHora = (d) => d.toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit", timeZone: ZONA });
+const cuando = (t) => (t.dia === hoy() ? "hoy" : t.dia === ayer() ? "ayer" : fmtDia(t.dia)) + ", " + fmtHora(t.fecha);
+const haceCuanto = (d) => {
+  const s = Math.max(0, Math.round((Date.now() - d) / 1000));
+  return s < 60 ? "hace un momento" : `hace ${Math.round(s / 60)} min`;
+};
 const base = () => location.origin + location.pathname;
 const enlaceDe = (token) => base() + "?t=" + encodeURIComponent(token);
 const porOrden = (a, b) => (a.order ?? 0) - (b.order ?? 0) || String(a.name).localeCompare(String(b.name), "es");
+const inicial = (n) => String(n || "?").replace(/^(tía|tío|tita|tito)\s+/i, "").charAt(0).toUpperCase();
+const ICONO_MAS = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#16213e" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
 
 /* ---------- Estado ---------- */
 const S = {
   uid: null, token: null, pid: null, role: null,
   members: {}, seasons: {}, season: null, drinks: {}, taps: [],
-  vista: "me", dia: "todos", hPersona: "todos",
-  subs: {}, tapsKey: "",
+  vista: "me", dia: "todos", hPersona: "todos", para: null,
+  bloqueoHasta: 0, subs: {}, tapsKey: "",
 };
 const esAdmin = () => S.role === "admin";
 const yo = () => S.members[S.pid];
@@ -49,11 +59,29 @@ const miembros = () => Object.entries(S.members).map(([id, m]) => ({ id, ...m })
 const activos = () => miembros().filter((m) => m.active !== false);
 const bebidas = () => Object.entries(S.drinks).map(([id, d]) => ({ id, ...d })).sort(porOrden);
 const bebidasVisibles = () => bebidas().filter((d) => !d.hidden);
-const hijosDe = (pid) => miembros().filter((m) => m.payer === pid && m.id !== pid);
-const pagador = (m) => (m.payer && S.members[m.payer] ? m.payer : m.id);
 const precio = (did) => +(S.drinks[did]?.price) || 0;
 const validos = () => S.taps.filter((t) => !t.undone);
 const nombre = (pid) => S.members[pid]?.name ?? "¿?";
+
+/* ---------- Familias ----------
+   Cada persona tiene un campo family. Las personas con el mismo valor son una
+   familia: pagan juntas y los adultos pueden apuntar a cualquiera de ella. */
+function famId(pid) {
+  const m = S.members[pid];
+  if (!m) return pid;
+  if (m.family) return m.family;
+  if (m.payer && S.members[m.payer]) return S.members[m.payer].family || m.payer; // datos antiguos
+  return pid;
+}
+const deFamilia = (fid) => miembros().filter((m) => famId(m.id) === fid);
+const adultos = (fid) => deFamilia(fid).filter((m) => !m.kid);
+function nombreFamilia(fid) {
+  const ad = adultos(fid).filter((m) => m.active !== false).map((m) => m.name);
+  const lista = ad.length ? ad : deFamilia(fid).map((m) => m.name);
+  return lista.length <= 1 ? (lista[0] ?? "¿?") : lista.slice(0, -1).join(", ") + " y " + lista.at(-1);
+}
+const familias = () => [...new Set(miembros().map((m) => famId(m.id)))];
+const puedoApuntarA = (pid) => pid === S.pid || esAdmin() || (!yo()?.kid && famId(pid) === famId(S.pid));
 
 /* ---------- URL y token ---------- */
 const url = new URL(location.href);
@@ -70,10 +98,16 @@ if (S.token && !url.searchParams.get("t") && !modoSetup) {
 }
 
 /* ---------- Vistas ---------- */
+const VISTAS_ADMIN = ["cuentas", "historial", "ajustes"];
 function mostrar(v) {
   document.querySelectorAll(".vista").forEach((s) => (s.hidden = s.id !== "v-" + v));
-  document.querySelectorAll("#pestanas button").forEach((b) => b.classList.toggle("on", b.dataset.v === v));
-  if (["me", "cuentas", "historial", "ajustes"].includes(v)) S.vista = v;
+  document.querySelectorAll("#nav button").forEach((b) => b.classList.toggle("on", b.dataset.v === v));
+  const admin = VISTAS_ADMIN.includes(v);
+  $("#h-me").hidden = admin;
+  for (const a of VISTAS_ADMIN) $("#h-" + a).hidden = a !== v;
+  $("#cabecera").classList.toggle("corta", admin);
+  if (v === "me" || admin) S.vista = v;
+  window.scrollTo(0, 0);
 }
 function fallo(texto) {
   $("#error-texto").textContent = texto;
@@ -81,15 +115,26 @@ function fallo(texto) {
 }
 
 let toastTimer = null;
-function toast(texto, boton, accion, ms = 3000) {
-  const t = $("#toast"), b = $("#toast-btn");
+function toast(texto, { sub = "", boton = "", accion = null, ms = 3000, barra = false } = {}) {
+  const t = $("#toast"), b = $("#toast-btn"), bar = $("#toast-barra");
   $("#toast-texto").textContent = texto;
+  $("#toast-sub").textContent = sub;
+  const ocultar = () => { t.hidden = true; clearTimeout(toastTimer); };
   b.hidden = !boton;
-  b.textContent = boton || "";
+  b.textContent = boton;
   b.onclick = boton ? () => { ocultar(); accion(); } : null;
+  bar.hidden = !barra;
+  if (barra) {
+    const d = bar.firstElementChild;
+    d.style.transition = "none";
+    d.style.transform = "scaleX(1)";
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      d.style.transition = `transform ${ms}ms linear`;
+      d.style.transform = "scaleX(0)";
+    }));
+  }
   t.hidden = false;
   clearTimeout(toastTimer);
-  const ocultar = () => { t.hidden = true; clearTimeout(toastTimer); };
   toastTimer = setTimeout(ocultar, ms);
 }
 
@@ -98,7 +143,10 @@ mostrar("cargando");
 let arrancado = false;
 onAuthStateChanged(auth, (user) => {
   if (!user) {
-    signInAnonymously(auth).catch((e) => fallo("No se pudo conectar (" + e.code + "). Revisa la conexión."));
+    signInAnonymously(auth).catch((e) => fallo(
+      e.code === "auth/admin-restricted-operation"
+        ? "El inicio de sesión anónimo no está activado en Firebase."
+        : "No se pudo conectar (" + e.code + "). Revisa la conexión."));
     return;
   }
   if (arrancado) return;
@@ -122,7 +170,11 @@ async function entrar() {
   if (!k.exists()) return mostrar("revocado");
   S.pid = k.data().pid;
   S.role = k.data().role;
-  if (esAdmin()) $("#pestanas").hidden = false;
+  S.para = S.pid;
+  if (esAdmin()) {
+    $("#nav").hidden = false;
+    document.body.classList.add("con-nav");
+  }
   escuchar();
   pistaInstalar();
 }
@@ -138,6 +190,7 @@ function escuchar() {
     S.members = {};
     snap.forEach((d) => (S.members[d.id] = d.data()));
     if (!yo() || yo().active === false) return mostrar("revocado");
+    if (!S.members[S.para] || !puedoApuntarA(S.para)) S.para = S.pid;
     suscribirToques();
     pintar();
   }, errorLectura);
@@ -173,10 +226,13 @@ function suscribirTemporada() {
   suscribirToques();
 }
 
-// Los admins leen todos los toques; cada persona solo los suyos y los de sus hijos.
+// Los admins leen todos los toques; los demás, los de su familia
+// (los niños, solo los suyos).
 function suscribirToques() {
-  if (!S.season || !S.pid) return;
-  const pids = esAdmin() ? ["*"] : [S.pid, ...hijosDe(S.pid).map((m) => m.id)].slice(0, 30);
+  if (!S.season || !S.pid || !yo()) return;
+  const pids = esAdmin() ? ["*"]
+    : yo().kid ? [S.pid]
+    : deFamilia(famId(S.pid)).map((m) => m.id).slice(0, 30);
   const key = S.season + "|" + pids.join(",");
   if (key === S.tapsKey) return;
   S.tapsKey = key;
@@ -197,9 +253,12 @@ function suscribirToques() {
 function pintar() {
   if (!S.pid || !yo()) return;
   const temp = S.season ? S.seasons[S.season] : null;
+  $("#temporada").hidden = !temp;
   $("#temporada").textContent = temp ? temp.name : "";
-  $("#saludo").textContent = "Hola, " + yo().name + (esAdmin() ? " · admin" : "");
-  if (document.querySelector("#v-cargando:not([hidden])")) mostrar("me");
+  document.querySelectorAll(".temp-admin").forEach((e) => (e.textContent = (temp ? temp.name + " · " : "") + "admin"));
+  $("#saludo").textContent = "Hola, " + yo().name;
+  $("#saludo-sub").textContent = "Toca una bebida cada vez que cojas una.";
+  if (!document.querySelector("#v-cargando").hidden) mostrar("me");
   pintarMe();
   if (esAdmin()) {
     pintarCuentas();
@@ -212,121 +271,202 @@ function cuenta(pid, filtroDia) {
   const lista = validos().filter((t) => t.pid === pid && (!filtroDia || t.dia === filtroDia));
   return { n: lista.length, eur: lista.reduce((s, t) => s + precio(t.did), 0), lista };
 }
-
-function pintarMe() {
-  const box = $("#me-botones");
-  if (!S.season) {
-    box.innerHTML = '<div class="tarjeta">No hay ninguna temporada activa. Un admin tiene que crearla.</div>';
-    $("#me-resumen").innerHTML = $("#me-hijos").innerHTML = $("#me-ultimas").innerHTML = "";
-    return;
-  }
-  const lista = bebidasVisibles();
-  const d = hoy();
-  const hoyMio = cuenta(S.pid, d).lista;
-  box.innerHTML = lista.length
-    ? lista.map((b) => {
-        const n = hoyMio.filter((t) => t.did === b.id).length;
-        return `<button class="bebida" data-did="${esc(b.id)}" aria-label="Apuntar una ${esc(b.name)}">
-          <span class="n">${n}</span><span class="nm">${esc(b.name)}</span>
-          <span class="pr">${precio(b.id) ? eur(precio(b.id)) : "Sin precio aún"}</span>
-          <span class="mas" aria-hidden="true">+</span></button>`;
-      }).join("") + '<p class="leyenda" style="grid-column:1/-1">El número es lo que llevas hoy.</p>'
-    : '<div class="tarjeta">Todavía no hay bebidas en esta temporada.</div>';
-
-  const h = cuenta(S.pid, d), t = cuenta(S.pid);
-  const hijos = hijosDe(S.pid);
-  const totalHijos = hijos.reduce((s, m) => s + cuenta(m.id).eur, 0);
-  $("#me-resumen").innerHTML =
-    `<div><small>Hoy</small><b>${h.n}</b><small>${eur(h.eur)}</small></div>
-     <div><small>Toda la temporada</small><b>${t.n}</b><small>${eur(t.eur)}</small></div>
-     <div class="total"><small>Te toca pagar</small><b>${eur(t.eur + totalHijos)}</b>${hijos.length ? "<small>con lo de tus hijos</small>" : ""}</div>`;
-
-  $("#me-hijos").innerHTML = hijos.length
-    ? `<h2>Lo de tus hijos</h2><ul class="lista tarjeta">${hijos.map((m) => {
-        const c = cuenta(m.id), ch = cuenta(m.id, d);
-        return `<li><span>${esc(m.name)}</span><span>hoy ${ch.n} · temporada ${c.n} · <b>${eur(c.eur)}</b></span></li>`;
-      }).join("")}</ul>`
-    : "";
-
-  const ult = validos().filter((x) => x.pid === S.pid).slice(0, 6);
-  $("#me-ultimas").innerHTML = ult.length
-    ? `<h2>Lo último que te has apuntado</h2><ul class="lista tarjeta">${ult.map((x) =>
-        `<li><span>${esc(S.drinks[x.did]?.name ?? "Bebida")}</span><small>${x.dia === d ? "hoy" : esc(fmtDia(x.dia))}, ${fmtHora(x.fecha)}</small></li>`).join("")}</ul>`
-    : "";
+function cuentaFamilia(fid, filtroDia) {
+  return deFamilia(fid).reduce((acc, m) => {
+    const c = cuenta(m.id, filtroDia);
+    acc.n += c.n; acc.eur += c.eur;
+    return acc;
+  }, { n: 0, eur: 0 });
+}
+function pastillas(lista) {
+  const por = {};
+  for (const t of lista) por[t.did] = (por[t.did] || 0) + 1;
+  return Object.entries(por)
+    .sort((a, b) => b[1] - a[1])
+    .map(([did, n]) => `<span>${esc(S.drinks[did]?.name ?? "Bebida")} ×${n}</span>`).join("");
 }
 
+function pintarMe() {
+  const d = hoy();
+  const nino = !!yo().kid;
+  const fid = famId(S.pid);
+  const fam = deFamilia(fid).filter((m) => m.active !== false);
+  const conFamilia = !nino && fam.length > 1;
+
+  // Lo que toca pagar
+  const mio = cuenta(S.pid), mioHoy = cuenta(S.pid, d);
+  const tf = cuentaFamilia(fid), tfHoy = cuentaFamilia(fid, d);
+  const total = conFamilia ? tf : mio, totalHoy = conFamilia ? tfHoy : mioHoy;
+  $("#me-pago").innerHTML = `
+    <div class="pago-fila">
+      <div class="dos"><span class="lbl">${conFamilia ? "Os toca pagar" : nino ? "Llevas" : "Te toca pagar"}</span>
+        <span class="grande">${eur(total.eur)}</span></div>
+      ${conFamilia ? `<span class="nota">familia de<br>${esc(nombreFamilia(fid))}</span>` : ""}
+    </div>
+    <div class="mini-stats">
+      <div><span>Hoy</span><b>${totalHoy.n} · ${eur(totalHoy.eur)}</b></div>
+      <div><span>Temporada</span><b>${total.n} · ${eur(total.eur)}</b></div>
+    </div>`;
+
+  // Para quién
+  const para = $("#me-para");
+  if (conFamilia) {
+    para.hidden = false;
+    const orden = [yo(), ...fam.filter((m) => m.id !== S.pid)].map((m) => ({ ...m, id: m.id ?? S.pid }));
+    para.innerHTML = orden.map((m) => `<button data-pid="${esc(m.id)}" class="${m.id === S.para ? "on" : ""}" aria-pressed="${m.id === S.para}">${m.id === S.pid ? "Yo" : esc(m.name)}</button>`).join("");
+  } else {
+    para.hidden = true;
+    S.para = S.pid;
+  }
+  $("#me-tit").textContent = S.para === S.pid ? "Apúntate una" : "Apuntar a " + nombre(S.para);
+
+  // Botones
+  const box = $("#me-botones");
+  if (!S.season) {
+    box.innerHTML = '<div class="tarjeta" style="grid-column:1/-1">No hay ninguna temporada activa. Un admin tiene que crearla.</div>';
+  } else {
+    const hoyPara = cuenta(S.para, d).lista;
+    const bloq = Date.now() < S.bloqueoHasta;
+    box.innerHTML = bebidasVisibles().map((b) => {
+      const n = hoyPara.filter((t) => t.did === b.id).length;
+      return `<button class="bebida" data-did="${esc(b.id)}"${bloq ? " disabled" : ""} aria-label="Apuntar una ${esc(b.name)}${S.para !== S.pid ? " a " + esc(nombre(S.para)) : ""}">
+        <span class="arriba"><span class="n${n ? "" : " cero"}">${n}</span><span class="mas">${ICONO_MAS}</span></span>
+        <span class="abajo"><span class="nm">${esc(b.name)}</span><span class="pr">${precio(b.id) ? eur(precio(b.id)) : "Sin precio aún"}</span></span>
+      </button>`;
+    }).join("") || '<div class="tarjeta" style="grid-column:1/-1">Todavía no hay bebidas en esta temporada.</div>';
+  }
+
+  // Familia
+  $("#me-familia-sec").hidden = !conFamilia;
+  if (conFamilia) {
+    $("#me-familia").innerHTML = fam.map((m) => {
+      const c = cuenta(m.id), ch = cuenta(m.id, d);
+      return `<li><span class="quien"><span class="avatar${m.kid ? " nino" : ""}">${esc(inicial(m.name))}</span>
+        <span class="dos"><span>${m.id === S.pid ? "Tú" : esc(m.name)}</span><small>hoy ${ch.n} · temporada ${c.n}</small></span></span>
+        <span class="importe">${eur(c.eur)}</span></li>`;
+    }).join("");
+  }
+
+  // Últimos
+  const ids = conFamilia ? new Set(fam.map((m) => m.id)) : new Set([S.pid]);
+  const ult = validos().filter((x) => ids.has(x.pid)).slice(0, 6);
+  $("#me-ultimas-sec").hidden = !ult.length;
+  $("#me-ultimas").innerHTML = ult.map((x) => {
+    const quien = conFamilia ? (x.pid === S.pid ? "Tú" : nombre(x.pid)) + " · " : "";
+    const por = x.by && x.by !== x.pid ? ` · apuntó ${x.by === S.pid ? "tú" : esc(nombre(x.by))}` : "";
+    return `<li><span class="dos"><span>${quien}${esc(S.drinks[x.did]?.name ?? "Bebida")}</span><small>${esc(cuando(x))}${por}</small></span></li>`;
+  }).join("");
+}
+
+$("#me-para").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-pid]");
+  if (!b) return;
+  S.para = b.dataset.pid;
+  pintarMe();
+});
+
 /* ---------- Apuntarse una bebida ---------- */
-const enfriando = new Set();
+let pendiente = null;
 $("#me-botones").addEventListener("click", (e) => {
   const b = e.target.closest(".bebida");
-  if (!b) return;
-  const did = b.dataset.did;
-  if (enfriando.has(did)) return; // evita dobles toques sin querer
-  enfriando.add(did);
-  setTimeout(() => enfriando.delete(did), 600);
-  b.classList.add("flash");
-  setTimeout(() => b.classList.remove("flash"), 300);
-  navigator.vibrate?.(25);
-  apuntar(S.pid, did);
+  if (!b || b.disabled || Date.now() < S.bloqueoHasta) return;
+  const did = b.dataset.did, pid = S.para;
+  const dup = duplicado(pid, did);
+  if (dup) {
+    pendiente = { pid, did };
+    const para = pid === S.pid ? "Ya tienes" : nombre(pid) + " ya tiene";
+    const quien = dup.by === pid ? (pid === S.pid ? "te la apuntaste tú" : "se la apuntó " + nombre(pid))
+      : (dup.by === S.pid ? "se la apuntaste tú" : "la apuntó " + nombre(dup.by));
+    $("#dup-tit").textContent = `¿Otra ${S.drinks[did]?.name ?? "bebida"}?`;
+    $("#dup-texto").textContent = `${para} una ${S.drinks[did]?.name ?? ""} apuntada ${haceCuanto(dup.fecha)} (${quien}). ¿Es otra distinta?`;
+    $("#dup").showModal();
+    return;
+  }
+  confirmarToque(pid, did, b);
 });
+$("#dup-si").addEventListener("click", () => {
+  $("#dup").close();
+  if (pendiente) confirmarToque(pendiente.pid, pendiente.did);
+  pendiente = null;
+});
+$("#dup-no").addEventListener("click", () => { $("#dup").close(); pendiente = null; });
+
+// La misma bebida para la misma persona hace poco, apuntada por OTRO
+// (su pareja, su hijo, su padre...). Lo que repite uno mismo lo frena el bloqueo.
+function duplicado(pid, did) {
+  const limite = Date.now() - MINUTOS_DUPLICADO * 60 * 1000;
+  return validos().find((t) => t.pid === pid && t.did === did && t.fecha >= limite && t.by !== S.pid) || null;
+}
+
+function confirmarToque(pid, did, boton) {
+  S.bloqueoHasta = Date.now() + SEGUNDOS_BLOQUEO * 1000;
+  setTimeout(() => pintarMe(), SEGUNDOS_BLOQUEO * 1000 + 50);
+  navigator.vibrate?.(25);
+  apuntar(pid, did);
+  if (pid !== S.pid) S.para = S.pid; // vuelve a "Yo" para no apuntarle de más
+  pintarMe();
+  const b = boton && document.querySelector(`.bebida[data-did="${CSS.escape(did)}"]`);
+  if (b) { b.classList.add("flash"); setTimeout(() => b.classList.remove("flash"), 400); }
+}
 
 function apuntar(pid, did) {
   const ref = doc(collection(fs, "seasons", S.season, "taps"));
   setDoc(ref, { pid, did, ts: serverTimestamp(), undone: false, by: S.pid })
-    .catch((e) => toast("No se pudo apuntar: " + (e.code || e.message)));
+    .catch((e) => toast("No se pudo apuntar", { sub: e.code || e.message }));
   const quien = pid === S.pid ? "" : " a " + nombre(pid);
-  toast(`+1 ${S.drinks[did]?.name ?? ""}${quien}`, "Deshacer", () => {
-    updateDoc(ref, { undone: true })
+  toast(`+1 ${S.drinks[did]?.name ?? ""}${quien}`, {
+    sub: `Puedes deshacerlo durante ${SEGUNDOS_DESHACER} s`,
+    boton: "Deshacer",
+    ms: SEGUNDOS_DESHACER * 1000,
+    barra: true,
+    accion: () => updateDoc(ref, { undone: true })
       .then(() => toast("Quitada"))
-      .catch(() => toast("Ya no se puede deshacer. Avisa a Jose o al tito."));
-  }, SEGUNDOS_DESHACER * 1000);
+      .catch(() => toast("Ya no se puede deshacer", { sub: "Avisa a Jose o al tito." })),
+  });
 }
 
-/* ---------- Pestañas (admin) ---------- */
-$("#pestanas").addEventListener("click", (e) => {
+/* ---------- Navegación (admins) ---------- */
+$("#nav").addEventListener("click", (e) => {
   const b = e.target.closest("button");
   if (b) mostrar(b.dataset.v);
 });
 
 /* ---------- Cuentas ---------- */
-function diasConToques() {
-  return [...new Set(validos().map((t) => t.dia))].sort().reverse();
-}
-
 function pintarCuentas() {
-  const sel = $("#c-dia");
-  const dias = diasConToques();
+  const dias = [...new Set(validos().map((t) => t.dia))].sort().reverse();
   if (S.dia !== "todos" && !dias.includes(S.dia)) S.dia = "todos";
-  sel.innerHTML = `<option value="todos">Toda la temporada</option>` +
-    dias.map((d) => `<option value="${d}"${d === S.dia ? " selected" : ""}>${esc(fmtDia(d))}</option>`).join("");
+  $("#c-dias").innerHTML = `<button data-dia="todos" class="${S.dia === "todos" ? "on" : ""}">Toda la temporada</button>` +
+    dias.map((d) => `<button data-dia="${d}" class="${d === S.dia ? "on" : ""}">${esc(fmtDiaCorto(d))}</button>`).join("");
   const f = S.dia === "todos" ? null : S.dia;
 
-  const gente = miembros().filter((m) => m.active !== false || cuenta(m.id).n);
-  const lista = bebidas().filter((b) => !b.hidden || validos().some((t) => t.did === b.id));
-  const filas = gente.map((m) => {
-    const c = cuenta(m.id, f);
-    return { m, c, por: lista.map((b) => c.lista.filter((t) => t.did === b.id).length) };
-  });
-  const totCol = lista.map((_, i) => filas.reduce((s, r) => s + r.por[i], 0));
-  const total = filas.reduce((s, r) => s + r.c.eur, 0);
-  $("#c-tabla").innerHTML =
-    `<thead><tr><th>Persona</th>${lista.map((b) => `<th>${esc(b.name)}</th>`).join("")}<th>€</th></tr></thead>
-     <tbody>${filas.map((r) => `<tr><td>${esc(r.m.name)}</td>${r.por.map((n) => `<td>${n || "·"}</td>`).join("")}<td class="tot">${eur(r.c.eur)}</td></tr>`).join("")}</tbody>
-     <tfoot><tr><td>Total</td>${totCol.map((n) => `<td>${n}</td>`).join("")}<td>${eur(total)}</td></tr></tfoot>`;
+  let totalEur = 0, totalN = 0;
+  const filas = familias().map((fid) => {
+    const gente = deFamilia(fid).filter((m) => m.active !== false || cuenta(m.id, f).n);
+    const c = gente.map((m) => ({ m, c: cuenta(m.id, f) }));
+    const eurF = c.reduce((s, x) => s + x.c.eur, 0), nF = c.reduce((s, x) => s + x.c.n, 0);
+    totalEur += eurF; totalN += nF;
+    return { fid, c, eurF, nF };
+  }).filter((x) => x.c.length).sort((a, b) => b.eurF - a.eurF);
 
-  const grupos = {};
-  for (const r of filas) {
-    const p = pagador(r.m);
-    (grupos[p] ??= { eur: 0, incluye: [] }).eur += r.c.eur;
-    if (p !== r.m.id && r.c.n) grupos[p].incluye.push(r.m.name);
-  }
-  $("#c-pagos").innerHTML = Object.entries(grupos)
-    .filter(([, g]) => g.eur > 0)
-    .sort((a, b) => b[1].eur - a[1].eur)
-    .map(([p, g]) => `<div>${esc(nombre(p))}<b>${eur(g.eur)}</b>${g.incluye.length ? `<small>Incluye a ${esc(g.incluye.join(", "))}</small>` : ""}</div>`)
-    .join("") || '<p class="sub">Aún no hay nada apuntado.</p>';
+  $("#c-stats").innerHTML = `<div><span>Total gastado</span><b>${eur(totalEur)}</b></div><div><span>Bebidas</span><b>${totalN}</b></div>`;
+  $("#c-familias").innerHTML = filas.map(({ fid, c, eurF, nF }) => `
+    <div class="familia">
+      <div class="cab">
+        <span class="quien"><span class="avatar">${esc(inicial(nombreFamilia(fid)))}</span>
+          <span class="dos" style="display:flex;flex-direction:column;gap:2px"><b>${esc(nombreFamilia(fid))}</b><span class="sub">${c.length > 1 ? c.length + " personas · " : ""}${nF} ${nF === 1 ? "bebida" : "bebidas"}</span></span></span>
+        <span class="tot">${eur(eurF)}</span>
+      </div>
+      ${c.length === 1 ? `<div class="miembro"><div class="pastillas">${pastillas(c[0].c.lista)}</div></div>` : c.filter((x) => x.c.n).map((x) => `<div class="miembro">
+        <div class="lin"><span>${esc(x.m.name)}</span><span>${eur(x.c.eur)}</span></div>
+        <div class="pastillas">${pastillas(x.c.lista)}</div></div>`).join("")}
+    </div>`).join("") || '<p class="sub" style="padding:18px">Aún no hay nada apuntado.</p>';
 }
-$("#c-dia").addEventListener("change", (e) => { S.dia = e.target.value; pintarCuentas(); });
+$("#c-dias").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-dia]");
+  if (!b) return;
+  S.dia = b.dataset.dia;
+  pintarCuentas();
+});
 
 function csvCelda(v) {
   const s = String(v ?? "");
@@ -334,12 +474,10 @@ function csvCelda(v) {
 }
 $("#c-csv").addEventListener("click", () => {
   const temp = S.seasons[S.season]?.name ?? "temporada";
-  const filas = [["Fecha", "Hora", "Persona", "Bebida", "Precio", "Lo paga", "Apuntado por", "Anulado"]];
+  const filas = [["Fecha", "Hora", "Persona", "Familia", "Bebida", "Precio", "Apuntado por", "Anulado"]];
   for (const t of [...S.taps].reverse()) {
-    const m = S.members[t.pid];
-    filas.push([t.dia, fmtHora(t.fecha), nombre(t.pid), S.drinks[t.did]?.name ?? t.did,
-      precio(t.did).toFixed(2).replace(".", ","), m ? nombre(pagador({ id: t.pid, ...m })) : "",
-      nombre(t.by), t.undone ? "sí" : ""]);
+    filas.push([t.dia, fmtHora(t.fecha), nombre(t.pid), nombreFamilia(famId(t.pid)), S.drinks[t.did]?.name ?? t.did,
+      precio(t.did).toFixed(2).replace(".", ","), nombre(t.by), t.undone ? "sí" : ""]);
   }
   const csv = "\ufeff" + filas.map((f) => f.map(csvCelda).join(";")).join("\r\n");
   const a = document.createElement("a");
@@ -363,12 +501,11 @@ function pintarHistorial() {
     opcionesPersonas($("#h-persona"), true, S.hPersona);
   }
   const lista = S.taps.filter((t) => S.hPersona === "todos" || t.pid === S.hPersona).slice(0, 300);
-  $("#h-lista").innerHTML = lista.map((t) => `<li>
-      <span class="${t.undone ? "anulado" : ""}">
-        <span class="quien">${esc(nombre(t.pid))}</span> · ${esc(S.drinks[t.did]?.name ?? "Bebida")}<br>
-        <small>${esc(fmtDia(t.dia))}, ${fmtHora(t.fecha)}${t.by && t.by !== t.pid ? " · apuntado por " + esc(nombre(t.by)) : ""}</small>
-      </span>
-      <button class="btn mini ${t.undone ? "sec" : "peligro"}" data-tap="${esc(t.id)}" data-undone="${t.undone ? 1 : 0}">${t.undone ? "Recuperar" : "Anular"}</button>
+  $("#h-lista").innerHTML = lista.map((t) => `<li class="${t.undone ? "anulado" : ""}">
+      <span class="quien"><span class="avatar">${esc(inicial(nombre(t.pid)))}</span>
+        <span class="dos"><span><b>${esc(nombre(t.pid))}</b> · ${esc(S.drinks[t.did]?.name ?? "Bebida")}</span>
+        <small>${esc(cuando(t))}${t.by && t.by !== t.pid ? " · apuntó " + esc(nombre(t.by)) : ""}</small></span></span>
+      <button class="btn mini ${t.undone ? "suave" : "peligro"}" data-tap="${esc(t.id)}" data-undone="${t.undone ? 1 : 0}">${t.undone ? "Recuperar" : "Anular"}</button>
     </li>`).join("") || '<li class="sub">Sin toques todavía.</li>';
 }
 $("#h-persona").addEventListener("change", (e) => { S.hPersona = e.target.value; pintarHistorial(); });
@@ -376,7 +513,7 @@ $("#h-lista").addEventListener("click", (e) => {
   const b = e.target.closest("[data-tap]");
   if (!b) return;
   updateDoc(doc(fs, "seasons", S.season, "taps", b.dataset.tap), { undone: b.dataset.undone !== "1" })
-    .catch((er) => toast("Error: " + er.code));
+    .catch((er) => toast("Error", { sub: er.code }));
 });
 $("#f-apuntar").addEventListener("submit", (e) => {
   e.preventDefault();
@@ -387,52 +524,67 @@ $("#f-apuntar").addEventListener("submit", (e) => {
 /* ---------- Ajustes ---------- */
 let editando = null;
 
+function opcionesFamilia(actual, propio) {
+  const fams = familias().filter((f) => deFamilia(f).some((m) => m.active !== false && m.id !== propio));
+  return `<option value="__nueva"${actual === propio && !fams.includes(actual) ? " selected" : ""}>Familia propia</option>` +
+    fams.map((f) => `<option value="${esc(f)}"${f === actual ? " selected" : ""}>Con ${esc(nombreFamilia(f))}</option>`).join("");
+}
+
 function pintarAjustes() {
   const enfoque = $("#v-ajustes").contains(document.activeElement) && document.activeElement.matches("input,select");
   if (enfoque) return; // no machacar lo que se está escribiendo
 
-  // Personas
-  $("#aj-personas").innerHTML = miembros().map((m) => {
+  // Personas, agrupadas por familia
+  const orden = familias().flatMap((f) => deFamilia(f));
+  $("#aj-personas").innerHTML = orden.map((m) => {
     const inactiva = m.active === false;
-    const paga = m.payer && S.members[m.payer] ? "Lo paga " + esc(nombre(m.payer)) : "";
+    const fid = famId(m.id);
+    const otros = deFamilia(fid).length > 1 ? "familia de " + nombreFamilia(fid) : "";
     let html = `<div class="persona${inactiva ? " inactiva" : ""}" data-pid="${esc(m.id)}">
-      <span class="nombre">${esc(m.name)}${m.admin ? '<span class="etq admin">admin</span>' : ""}${m.kid ? '<span class="etq">niño/a</span>' : ""}${paga ? `<br><small class="sub">${paga}</small>` : ""}</span>
-      ${inactiva ? `<button class="btn mini sec" data-acc="activar">Reactivar</button>`
-                 : `<button class="btn mini" data-acc="qr">QR</button><button class="btn mini sec" data-acc="editar">Editar</button>`}
+      <span class="avatar${m.kid ? " nino" : ""}">${esc(inicial(m.name))}</span>
+      <span class="dos"><span class="nombre">${esc(m.name)}</span>
+        <span class="etqs">${m.admin ? '<span class="etq admin">admin</span>' : ""}${m.kid ? '<span class="etq">niño/a</span>' : ""}${otros ? `<span class="etq">${esc(otros)}</span>` : ""}</span></span>
+      ${inactiva ? `<button class="btn mini suave" data-acc="activar">Reactivar</button>`
+        : `<button class="btn mini suave" data-acc="qr" aria-label="QR de ${esc(m.name)}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM18 18h3v3h-3z"/></svg>QR</button>
+           <button class="btn icono" data-acc="editar" aria-label="Editar a ${esc(m.name)}"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg></button>`}
     </div>`;
     if (editando === m.id && !inactiva) {
-      const otros = activos().filter((o) => o.id !== m.id);
       const yoMismo = m.id === S.pid;
       html += `<div class="editor" data-pid="${esc(m.id)}">
         <label>Nombre <input class="e-nombre" value="${esc(m.name)}" maxlength="30"></label>
-        <label>Lo paga <select class="e-paga"><option value="">Él/ella</option>${otros.map((o) => `<option value="${esc(o.id)}"${o.id === m.payer ? " selected" : ""}>${esc(o.name)}</option>`).join("")}</select></label>
+        <label>Familia <select class="e-familia">${opcionesFamilia(fid, m.id)}</select></label>
         <label class="check"><input type="checkbox" class="e-nino"${m.kid ? " checked" : ""}> Niño/a</label>
         <label class="check"><input type="checkbox" class="e-admin"${m.admin ? " checked" : ""}${yoMismo ? " disabled" : ""}> Admin</label>
-        <button class="btn mini" data-acc="guardar">Guardar</button>
-        <button class="btn mini sec" data-acc="regenerar">Nuevo QR</button>
-        ${yoMismo ? "" : `<button class="btn mini peligro" data-acc="desactivar">Quitar acceso</button>`}
-        <button class="btn mini sec" data-acc="cancelar">Cerrar</button>
+        <div class="acciones">
+          <button class="btn mini" data-acc="guardar">Guardar</button>
+          <button class="btn mini sec" data-acc="regenerar">Nuevo QR</button>
+          ${yoMismo ? "" : `<button class="btn mini peligro" data-acc="desactivar">Quitar acceso</button>`}
+          <button class="btn mini sec" data-acc="cancelar">Cerrar</button>
+        </div>
       </div>`;
     }
     return html;
   }).join("");
-  const pagaSel = $("#p-paga");
-  const prev = pagaSel.value;
-  pagaSel.innerHTML = `<option value="">Él/ella</option>` + activos().filter((m) => !m.kid)
-    .map((m) => `<option value="${esc(m.id)}"${m.id === prev ? " selected" : ""}>${esc(m.name)}</option>`).join("");
+  const sel = $("#p-familia"), prev = sel.value;
+  sel.innerHTML = `<option value="__nueva">Familia propia</option>` +
+    familias().filter((f) => deFamilia(f).some((m) => m.active !== false))
+      .map((f) => `<option value="${esc(f)}"${f === prev ? " selected" : ""}>Con ${esc(nombreFamilia(f))}</option>`).join("");
 
   // Bebidas
-  $("#aj-bebidas").innerHTML = S.season ? bebidas().map((b) => `<div class="fila-bebida" data-did="${esc(b.id)}">
+  $("#aj-bebidas").innerHTML = S.season ? bebidas().map((b) => `<div class="fila-bebida${b.hidden ? " oculta" : ""}" data-did="${esc(b.id)}">
       <input class="nm" value="${esc(b.name)}" maxlength="40" aria-label="Nombre">
-      <input class="pr" type="number" inputmode="decimal" step="0.01" min="0" value="${b.price ? b.price : ""}" placeholder="€" aria-label="Precio">
-      <button class="btn mini sec" data-acc="ocultar">${b.hidden ? "Mostrar" : "Ocultar"}</button>
-    </div>`).join("") : '<p class="sub">Crea antes una temporada.</p>';
+      <span class="precio"><input class="pr" inputmode="decimal" value="${b.price ? (+b.price).toFixed(2).replace(".", ",") : ""}" placeholder="0,00" aria-label="Precio de ${esc(b.name)}"><span class="sub">€</span></span>
+      <button class="btn icono" data-acc="ocultar" aria-label="${b.hidden ? "Mostrar" : "Ocultar"} ${esc(b.name)}">${b.hidden
+        ? '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3l18 18M10.6 5.1A9.7 9.7 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3.2 4.1M6.1 6.1A17 17 0 0 0 2 12s3.5 7 10 7a9.6 9.6 0 0 0 5.4-1.6"/></svg>'
+        : '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>'}</button>
+    </div>`).join("") : '<p class="sub" style="padding:16px">Crea antes una temporada.</p>';
 
   // Temporadas
   $("#aj-temporadas").innerHTML = Object.entries(S.seasons)
     .sort((a, b) => (b[1].year ?? 0) - (a[1].year ?? 0))
-    .map(([id, s]) => `<div class="fila-temp" data-sid="${esc(id)}"><span class="nombre">${esc(s.name)}${s.active ? ' <span class="etq admin">activa</span>' : ""}</span>
-      ${s.active ? "" : `<button class="btn mini sec" data-acc="activar">Activar</button>`}</div>`).join("");
+    .map(([id, s]) => `<div class="persona" data-sid="${esc(id)}"><span class="dos"><span class="nombre">${esc(s.name)}</span>
+      ${s.active ? '<span class="etqs"><span class="etq admin">activa</span></span>' : ""}</span>
+      ${s.active ? "" : `<button class="btn mini suave" data-acc="activar">Activar</button>`}</div>`).join("");
 }
 
 async function tokenDe(pid) {
@@ -448,17 +600,18 @@ $("#aj-personas").addEventListener("click", async (e) => {
   const acc = b.dataset.acc;
   try {
     if (acc === "qr") return verQR(pid, await tokenDe(pid));
-    if (acc === "editar") { editando = pid; return pintarAjustes(); }
+    if (acc === "editar") { editando = editando === pid ? null : pid; return pintarAjustes(); }
     if (acc === "cancelar") { editando = null; document.activeElement?.blur(); return pintarAjustes(); }
     if (acc === "guardar") {
       const ed = b.closest(".editor");
       const nombreN = ed.querySelector(".e-nombre").value.trim();
       if (!nombreN) return;
       const admin = ed.querySelector(".e-admin").checked;
+      let family = ed.querySelector(".e-familia").value;
+      if (family === "__nueva") family = pid;
       const batch = writeBatch(fs);
       batch.update(doc(fs, "members", pid), {
-        name: nombreN, payer: ed.querySelector(".e-paga").value,
-        kid: ed.querySelector(".e-nino").checked, admin,
+        name: nombreN, family, payer: "", kid: ed.querySelector(".e-nino").checked, admin,
       });
       if (admin !== !!m.admin && pid !== S.pid) {
         const tk = await tokenDe(pid);
@@ -499,7 +652,7 @@ $("#aj-personas").addEventListener("click", async (e) => {
     }
   } catch (er) {
     console.error(er);
-    toast("Error: " + (er.code || er.message));
+    toast("Error", { sub: er.code || er.message });
   }
 });
 
@@ -518,9 +671,11 @@ $("#f-persona").addEventListener("submit", async (e) => {
   const name = $("#p-nombre").value.trim();
   if (!name) return;
   const pid = nuevoId(), token = nuevoToken();
+  let family = $("#p-familia").value;
+  if (!family || family === "__nueva") family = pid;
   const batch = writeBatch(fs);
   batch.set(doc(fs, "members", pid), {
-    name, payer: $("#p-paga").value, kid: $("#p-nino").checked, admin: false, active: true, order: Date.now(),
+    name, family, payer: "", kid: $("#p-nino").checked, admin: false, active: true, order: Date.now(),
   });
   batch.set(doc(fs, "keys", token), { pid, role: "member" });
   batch.set(doc(fs, "secrets", pid), { token });
@@ -529,7 +684,7 @@ $("#f-persona").addEventListener("submit", async (e) => {
     e.target.reset();
     document.activeElement?.blur();
     toast(name + " añadido");
-  } catch (er) { toast("Error: " + er.code); }
+  } catch (er) { toast("Error", { sub: er.code }); }
 });
 
 // Bebidas: se guardan al salir del campo.
@@ -539,10 +694,10 @@ $("#aj-bebidas").addEventListener("change", (e) => {
   const ref = doc(fs, "seasons", S.season, "drinks", fila.dataset.did);
   if (e.target.classList.contains("nm")) {
     const v = e.target.value.trim();
-    if (v) updateDoc(ref, { name: v }).then(() => toast("Guardado")).catch((er) => toast("Error: " + er.code));
+    if (v) updateDoc(ref, { name: v }).then(() => toast("Guardado")).catch((er) => toast("Error", { sub: er.code }));
   } else if (e.target.classList.contains("pr")) {
     const v = Math.max(0, Math.round((parseFloat(String(e.target.value).replace(",", ".")) || 0) * 100) / 100);
-    updateDoc(ref, { price: v }).then(() => toast("Precio guardado")).catch((er) => toast("Error: " + er.code));
+    updateDoc(ref, { price: v }).then(() => toast("Precio guardado")).catch((er) => toast("Error", { sub: er.code }));
   }
 });
 $("#aj-bebidas").addEventListener("click", (e) => {
@@ -550,7 +705,7 @@ $("#aj-bebidas").addEventListener("click", (e) => {
   if (!b) return;
   const did = b.closest(".fila-bebida").dataset.did;
   updateDoc(doc(fs, "seasons", S.season, "drinks", did), { hidden: !S.drinks[did]?.hidden })
-    .catch((er) => toast("Error: " + er.code));
+    .catch((er) => toast("Error", { sub: er.code }));
 });
 $("#f-bebida").addEventListener("submit", (e) => {
   e.preventDefault();
@@ -560,24 +715,24 @@ $("#f-bebida").addEventListener("submit", (e) => {
   const price = Math.max(0, parseFloat(String($("#b-precio").value).replace(",", ".")) || 0);
   setDoc(doc(collection(fs, "seasons", S.season, "drinks")), { name, price, order: Date.now(), hidden: false })
     .then(() => { e.target.reset(); toast(name + " añadida"); })
-    .catch((er) => toast("Error: " + er.code));
+    .catch((er) => toast("Error", { sub: er.code }));
   document.activeElement?.blur();
 });
 
 // Temporadas
-async function activarTemporada(sid, batch) {
+function desactivarOtras(sid, batch) {
   for (const [id, s] of Object.entries(S.seasons)) {
     if (id !== sid && s.active) batch.update(doc(fs, "seasons", id), { active: false });
   }
 }
-$("#aj-temporadas").addEventListener("click", async (e) => {
+$("#aj-temporadas").addEventListener("click", (e) => {
   const b = e.target.closest("[data-acc=activar]");
   if (!b) return;
   const sid = b.closest("[data-sid]").dataset.sid;
   const batch = writeBatch(fs);
-  await activarTemporada(sid, batch);
+  desactivarOtras(sid, batch);
   batch.update(doc(fs, "seasons", sid), { active: true });
-  batch.commit().catch((er) => toast("Error: " + er.code));
+  batch.commit().catch((er) => toast("Error", { sub: er.code }));
 });
 $("#f-temporada").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -585,7 +740,7 @@ $("#f-temporada").addEventListener("submit", async (e) => {
   if (!name) return;
   const sid = nuevoId();
   const batch = writeBatch(fs);
-  await activarTemporada(sid, batch);
+  desactivarOtras(sid, batch);
   batch.set(doc(fs, "seasons", sid), { name, active: true, year: new Date().getFullYear(), created: serverTimestamp() });
   if ($("#t-copiar").checked) {
     for (const d of bebidas()) {
@@ -597,12 +752,12 @@ $("#f-temporada").addEventListener("submit", async (e) => {
     e.target.reset();
     document.activeElement?.blur();
     toast("Temporada creada");
-  } catch (er) { toast("Error: " + er.code); }
+  } catch (er) { toast("Error", { sub: er.code }); }
 });
 
 /* ---------- QR ---------- */
 function verQR(pid, token) {
-  if (!token) return toast("Esta persona no tiene QR. Dale a Nuevo QR.");
+  if (!token) return toast("Esta persona no tiene QR", { sub: "Dale a Editar → Nuevo QR." });
   const enlace = enlaceDe(token);
   const qr = window.qrcode(0, "M");
   qr.addData(enlace);
@@ -631,11 +786,11 @@ function pistaInstalar() {
   try { if (localStorage.getItem("cd-instalar-no")) return; } catch (e) {}
   const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
   if (eventoInstalar) {
-    box.innerHTML = `<b>Tenla a mano</b><p class="sub">Añádela a tu pantalla de inicio y ábrela como una app.</p>
-      <button class="btn" id="btn-instalar">Añadir a la pantalla de inicio</button> <button class="btn sec" id="btn-no">Ahora no</button>`;
+    box.innerHTML = `<h3>Tenla a mano</h3><p class="sub">Añádela a tu pantalla de inicio y ábrela como una app.</p>
+      <div class="filtros"><button class="btn oro" id="btn-instalar">Añadir a la pantalla de inicio</button><button class="btn sec" id="btn-no">Ahora no</button></div>`;
   } else if (ios) {
-    box.innerHTML = `<b>Tenla a mano</b><p class="sub">Pulsa el botón de compartir de Safari y luego "Añadir a pantalla de inicio".</p>
-      <button class="btn sec" id="btn-no">Entendido</button>`;
+    box.innerHTML = `<h3>Tenla a mano</h3><p class="sub">Pulsa el botón de compartir de Safari y luego "Añadir a pantalla de inicio".</p>
+      <div><button class="btn sec" id="btn-no">Entendido</button></div>`;
   } else return;
   box.hidden = false;
   $("#btn-instalar")?.addEventListener("click", async () => { eventoInstalar.prompt(); await eventoInstalar.userChoice; box.hidden = true; });
@@ -645,6 +800,7 @@ function pistaInstalar() {
 /* ---------- Puesta en marcha (solo la primera vez: ?setup) ---------- */
 async function setup() {
   mostrar("setup");
+  $("#saludo-sub").textContent = "";
   $("#s-temporada").value = "Navidad " + new Date().getFullYear();
   const ya = await getDoc(doc(fs, "config", "bootstrap"));
   if (ya.exists()) {
@@ -662,7 +818,7 @@ async function setup() {
       const pid = nuevoId(), token = nuevoToken();
       const b1 = writeBatch(fs);
       b1.set(doc(fs, "config", "bootstrap"), { at: serverTimestamp() });
-      b1.set(doc(fs, "members", pid), { name, payer: "", kid: false, admin: true, active: true, order: Date.now() });
+      b1.set(doc(fs, "members", pid), { name, family: pid, payer: "", kid: false, admin: true, active: true, order: Date.now() });
       b1.set(doc(fs, "keys", token), { pid, role: "admin" });
       b1.set(doc(fs, "secrets", pid), { token });
       await b1.commit();

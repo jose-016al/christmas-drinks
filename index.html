@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#0e3b2c">
+<meta name="theme-color" content="#16213e">
 <meta name="robots" content="noindex, nofollow">
 <title>Bebidas de Navidad</title>
 <link rel="manifest" href="manifest.json">
@@ -19,53 +19,61 @@
 
 <header id="cabecera">
   <div class="wrap">
-    <div class="titulo">
-      <h1>Bebidas de Navidad</h1>
-      <span id="temporada"></span>
+    <!-- Cabecera de "Mis bebidas" y pantallas sueltas -->
+    <div id="h-me" class="hcol">
+      <span class="chip-temp" id="temporada" hidden></span>
+      <h1 id="saludo">Bebidas de Navidad</h1>
+      <p id="saludo-sub"></p>
     </div>
-    <p id="saludo"></p>
-    <nav id="pestanas" hidden>
-      <button data-v="me" class="on">Mis bebidas</button>
-      <button data-v="cuentas">Cuentas</button>
-      <button data-v="historial">Historial</button>
-      <button data-v="ajustes">Ajustes</button>
-    </nav>
+    <!-- Cabeceras de admin -->
+    <div id="h-cuentas" class="hcol" hidden>
+      <div class="cab-fila">
+        <div class="hcol"><span class="chip-temp temp-admin"></span><h1>Cuentas</h1></div>
+        <button class="btn-cab" id="c-csv" aria-label="Descargar CSV">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>CSV
+        </button>
+      </div>
+      <div class="filtros" id="c-dias"></div>
+    </div>
+    <div id="h-historial" class="hcol" hidden>
+      <span class="chip-temp temp-admin"></span><h1>Historial</h1>
+    </div>
+    <div id="h-ajustes" class="hcol" hidden>
+      <span class="chip-temp temp-admin"></span><h1>Ajustes</h1>
+    </div>
   </div>
 </header>
 
 <main class="wrap">
 
-  <section class="vista" id="v-cargando">
-    <p class="aviso">Cargando…</p>
-  </section>
+  <section class="vista" id="v-cargando"><p class="aviso">Cargando…</p></section>
 
   <section class="vista" id="v-sinqr" hidden>
-    <div class="tarjeta centro">
+    <div class="pago centro">
       <h2>Necesitas tu QR</h2>
-      <p>Pídele a Jose o al tito que te enseñen tu código y escanéalo con la cámara del móvil. Solo hace falta una vez.</p>
+      <p class="sub">Pídele a Jose o al tito que te enseñen tu código y escanéalo con la cámara del móvil. Solo hace falta una vez.</p>
     </div>
   </section>
 
   <section class="vista" id="v-revocado" hidden>
-    <div class="tarjeta centro">
+    <div class="pago centro">
       <h2>Este QR ya no vale</h2>
-      <p>Pide a Jose o al tito que te enseñen tu QR nuevo y escanéalo otra vez.</p>
+      <p class="sub">Pide a Jose o al tito que te enseñen tu QR nuevo y escanéalo otra vez.</p>
     </div>
   </section>
 
   <section class="vista" id="v-error" hidden>
-    <div class="tarjeta centro">
+    <div class="pago centro">
       <h2>Algo ha fallado</h2>
-      <p id="error-texto"></p>
-      <button class="btn" onclick="location.reload()">Reintentar</button>
+      <p class="sub" id="error-texto"></p>
+      <p><button class="btn" onclick="location.reload()">Reintentar</button></p>
     </div>
   </section>
 
-  <!-- Primera puesta en marcha: crea el primer admin y la temporada -->
   <section class="vista" id="v-setup" hidden>
-    <div class="tarjeta">
+    <div class="pago">
       <h2>Puesta en marcha</h2>
-      <p id="setup-estado">Esto se hace una sola vez y te convierte en el primer admin.</p>
+      <p class="sub" id="setup-estado">Esto se hace una sola vez y te convierte en el primer admin.</p>
       <form id="f-setup">
         <label>Tu nombre <input id="s-nombre" required maxlength="30" autocomplete="off"></label>
         <label>Nombre de la temporada <input id="s-temporada" required maxlength="40"></label>
@@ -76,89 +84,129 @@
 
   <!-- Vista de cada persona -->
   <section class="vista" id="v-me" hidden>
-    <div id="me-botones" class="botones"></div>
-    <div id="me-resumen" class="resumen"></div>
-    <div id="me-hijos"></div>
-    <div id="me-ultimas"></div>
-    <div id="instalar" class="tarjeta pista" hidden></div>
+    <div class="pago" id="me-pago"></div>
+
+    <div class="seccion">
+      <div class="seccion-tit"><h2 id="me-tit">Apúntate una</h2><span class="sub">el número es lo de hoy</span></div>
+      <div class="para" id="me-para" hidden></div>
+      <div class="botones" id="me-botones"></div>
+    </div>
+
+    <div class="seccion" id="me-familia-sec" hidden>
+      <div class="seccion-tit"><h2>Tu familia</h2></div>
+      <ul class="lista" id="me-familia"></ul>
+    </div>
+
+    <div class="seccion" id="me-ultimas-sec" hidden>
+      <div class="seccion-tit"><h2>Lo último apuntado</h2></div>
+      <ul class="lista" id="me-ultimas"></ul>
+    </div>
+
+    <div class="tarjeta seccion" id="instalar" hidden></div>
   </section>
 
   <!-- Admin: cuentas -->
   <section class="vista" id="v-cuentas" hidden>
-    <div class="fila-controles">
-      <label>Día <select id="c-dia"></select></label>
-      <button class="btn sec" id="c-csv">Descargar CSV</button>
+    <div class="stats" id="c-stats"></div>
+    <div class="seccion">
+      <div class="seccion-tit"><h2>Lo que paga cada familia</h2></div>
+      <div class="lista" id="c-familias"></div>
     </div>
-    <h2>Lo que paga cada uno</h2>
-    <div id="c-pagos" class="pagos"></div>
-    <h2>Detalle por persona</h2>
-    <div class="scroll"><table id="c-tabla"></table></div>
   </section>
 
   <!-- Admin: historial -->
   <section class="vista" id="v-historial" hidden>
-    <div class="tarjeta">
-      <h3>Apuntar a alguien</h3>
-      <form id="f-apuntar" class="fila-controles">
+    <div class="seccion">
+      <div class="seccion-tit"><h2>Apuntar a alguien</h2></div>
+      <form id="f-apuntar" class="lista alta">
         <select id="a-persona" aria-label="Persona" required></select>
         <select id="a-bebida" aria-label="Bebida" required></select>
-        <button class="btn">Apuntar +1</button>
+        <button class="btn">+1</button>
       </form>
     </div>
-    <div class="fila-controles">
-      <label>Persona <select id="h-persona"></select></label>
+    <div class="seccion">
+      <div class="seccion-tit">
+        <h2>Toques</h2>
+        <select id="h-persona" aria-label="Filtrar por persona" style="min-height:40px"></select>
+      </div>
+      <ul class="lista historial" id="h-lista"></ul>
     </div>
-    <ul id="h-lista" class="historial"></ul>
   </section>
 
   <!-- Admin: ajustes -->
   <section class="vista" id="v-ajustes" hidden>
-    <details open>
-      <summary>Personas</summary>
-      <div id="aj-personas"></div>
-      <form id="f-persona" class="alta">
-        <input id="p-nombre" placeholder="Nombre" required maxlength="30" autocomplete="off">
-        <label class="check"><input type="checkbox" id="p-nino"> Niño/a</label>
-        <label>Lo paga <select id="p-paga"></select></label>
-        <button class="btn">Añadir</button>
-      </form>
-    </details>
-    <details>
-      <summary>Bebidas y precios</summary>
-      <p class="sub">De la temporada activa.</p>
-      <div id="aj-bebidas"></div>
-      <form id="f-bebida" class="alta">
-        <input id="b-nombre" placeholder="Nueva bebida" required maxlength="40" autocomplete="off">
-        <input id="b-precio" type="number" inputmode="decimal" step="0.01" min="0" placeholder="Precio €">
-        <button class="btn">Añadir</button>
-      </form>
-    </details>
-    <details>
-      <summary>Temporadas</summary>
-      <div id="aj-temporadas"></div>
-      <form id="f-temporada" class="alta">
-        <input id="t-nombre" placeholder="Navidad 2027" required maxlength="40" autocomplete="off">
-        <label class="check"><input type="checkbox" id="t-copiar" checked> Copiar bebidas y precios de la activa</label>
-        <button class="btn">Crear y activar</button>
-      </form>
-    </details>
+    <div class="seccion">
+      <div class="seccion-tit"><h2>Personas</h2></div>
+      <div class="lista">
+        <div id="aj-personas"></div>
+        <form id="f-persona" class="alta">
+          <input id="p-nombre" placeholder="Nombre" required maxlength="30" autocomplete="off" aria-label="Nombre">
+          <label>Familia <select id="p-familia"></select></label>
+          <label class="check"><input type="checkbox" id="p-nino"> Niño/a</label>
+          <button class="btn">Añadir</button>
+        </form>
+      </div>
+    </div>
+    <div class="seccion">
+      <div class="seccion-tit"><h2>Bebidas y precios</h2><span class="sub">se guarda solo</span></div>
+      <div class="lista">
+        <div id="aj-bebidas"></div>
+        <form id="f-bebida" class="alta">
+          <input id="b-nombre" placeholder="Nueva bebida" required maxlength="40" autocomplete="off" aria-label="Nueva bebida">
+          <input id="b-precio" type="number" inputmode="decimal" step="0.01" min="0" placeholder="Precio €" aria-label="Precio" style="flex:0 1 120px">
+          <button class="btn">Añadir</button>
+        </form>
+      </div>
+    </div>
+    <div class="seccion">
+      <div class="seccion-tit"><h2>Temporadas</h2></div>
+      <div class="lista">
+        <div id="aj-temporadas"></div>
+        <form id="f-temporada" class="alta">
+          <input id="t-nombre" placeholder="Navidad 2027" required maxlength="40" autocomplete="off" aria-label="Nombre de la temporada">
+          <label class="check"><input type="checkbox" id="t-copiar" checked> Copiar bebidas y precios</label>
+          <button class="btn">Crear y activar</button>
+        </form>
+      </div>
+    </div>
   </section>
 </main>
 
+<nav id="nav" hidden>
+  <div class="wrap">
+    <button data-v="me" class="on"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3h10l-1.5 17a1 1 0 0 1-1 1h-5a1 1 0 0 1-1-1z"/><path d="M7.5 8h9"/></svg>Mis bebidas</button>
+    <button data-v="cuentas"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Cuentas</button>
+    <button data-v="historial"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>Historial</button>
+    <button data-v="ajustes"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5M16 5.5a3.2 3.2 0 0 1 0 6M18 14.8c1.9.7 3.1 2.4 3.5 5.2"/></svg>Ajustes</button>
+  </div>
+</nav>
+
 <div id="toast" role="status" aria-live="polite" hidden>
-  <span id="toast-texto"></span>
-  <button id="toast-btn" hidden></button>
+  <div class="fila">
+    <div class="txt"><span id="toast-texto"></span><span id="toast-sub"></span></div>
+    <button id="toast-btn" hidden></button>
+  </div>
+  <div id="toast-barra" hidden><div></div></div>
 </div>
+
+<dialog id="dup">
+  <h2 id="dup-tit">¿Otra más?</h2>
+  <p class="sub" id="dup-texto"></p>
+  <div class="acciones">
+    <button class="btn oro" id="dup-si">Sí, apuntar otra</button>
+    <button class="btn sec" id="dup-no">No, ya está apuntada</button>
+  </div>
+</dialog>
 
 <dialog id="qr">
   <h2 id="qr-nombre"></h2>
   <div id="qr-codigo"></div>
   <p class="sub">Que lo escanee con la cámara de su móvil.</p>
-  <div class="fila-controles centro">
-    <a class="btn" id="qr-wa" target="_blank" rel="noopener">Enviar por WhatsApp</a>
+  <div class="acciones">
+    <a class="btn oro" id="qr-wa" target="_blank" rel="noopener">Enviar por WhatsApp</a>
     <button class="btn sec" id="qr-copiar">Copiar enlace</button>
+    <button class="btn sec" id="qr-cerrar">Cerrar</button>
   </div>
-  <button class="btn sec cerrar" id="qr-cerrar">Cerrar</button>
 </dialog>
 
 <script src="js/vendor/qrcode.js"></script>

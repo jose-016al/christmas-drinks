@@ -3,8 +3,10 @@
 Web familiar para apuntar lo que bebe cada uno en las reuniones de Navidad y repartir el gasto.
 
 - Cada persona entra con **su QR**, sin usuario ni contraseña. Lo escanea una vez y el móvil se queda con la sesión.
-- Toca una bebida para sumarse una. Tiene **10 segundos para deshacer**; después solo un admin puede corregir.
-- Los **niños** tienen su propio QR, pero lo suyo se carga a quien lo paga.
+- Toca una bebida para sumarse una. Tiene **10 segundos para deshacer**; después solo un admin puede corregir. Tras cada toque los botones se bloquean **3 segundos** para evitar toques repetidos.
+- **Familias**: pareja e hijos forman una familia y pagan juntos. Los adultos ven el total y el detalle de la familia y pueden apuntar bebidas a su pareja y a sus hijos (después vuelve solo a "Yo").
+- **Duplicados**: si otra persona de la familia apuntó la misma bebida a la misma persona hace menos de 5 minutos, se pregunta antes de apuntar otra.
+- Los **niños** tienen su propio QR y solo ven y apuntan lo suyo.
 - Los **admins** cambian precios, ven las cuentas por día y por temporada, el historial completo, enseñan el QR de cada uno, lo regeneran y quitan accesos.
 - Hay una **temporada por año**. Las personas y sus QR se mantienen de un año a otro.
 
@@ -21,7 +23,7 @@ Frontend estático en GitHub Pages y Firebase (plan Spark gratuito) con Firestor
 |---|---|
 | `keys/{token}` | `{pid, role}`. Se puede leer si conoces el token, pero no listar |
 | `sessions/{uid}` | `{token}` del móvil |
-| `members/{pid}` | `{name, payer, kid, admin, active}` |
+| `members/{pid}` | `{name, family, kid, admin, active}` (`family`: id compartido por la familia) |
 | `secrets/{pid}` | `{token}`. Solo admins, para enseñar el QR |
 | `seasons/{sid}` | `{name, year, active}` |
 | `seasons/{sid}/drinks/{did}` | `{name, price, order, hidden}` |
@@ -34,7 +36,7 @@ Frontend estático en GitHub Pages y Firebase (plan Spark gratuito) con Firestor
 3. **GitHub Pages**: en *Settings → Pages*, Source *Deploy from a branch*, rama `main` y carpeta `/ (root)`.
 4. Abre `https://jose-016al.github.io/christmas-drinks/?setup`, pon tu nombre y la temporada. Te crea como primer admin con las bebidas básicas y te deja dentro.
    > Hazlo justo después de publicar las reglas: el primero que entre en `?setup` se queda como admin.
-5. En **Ajustes**: pon los precios, añade a la familia (y quién paga lo de cada niño) y marca al tito como admin.
+5. En **Ajustes**: pon los precios, añade a la gente eligiendo su **familia** (y marca a los niños) y marca al tito como admin.
 6. En la reunión, **Ajustes → QR** de cada persona, y que lo escanee.
 
 ## Uso diario

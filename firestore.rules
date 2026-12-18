@@ -18,6 +18,15 @@ service cloud.firestore {
     function myPid() { return get(keyPath()).data.pid; }
     function isAdmin() { return isMember() && get(keyPath()).data.role == 'admin'; }
 
+    // Familias: personas con el mismo campo family (por defecto, cada uno la suya).
+    function member(p) { return get(docPath('members/' + p)).data; }
+    function famOf(p) { return member(p).get('family', p); }
+    // Un adulto puede apuntar a cualquiera de su familia (pareja e hijos).
+    function canTapFor(p) {
+      return p == myPid()
+        || (member(myPid()).get('kid', false) != true && famOf(p) == famOf(myPid()));
+    }
+
     // Solo la primera vez: se crea config/bootstrap junto con el primer admin.
     function bootstrapping() {
       return signedIn()
@@ -91,18 +100,19 @@ service cloud.firestore {
 
         allow read: if isMember();
 
-        // Cada uno se apunta solo a sí mismo; un admin puede apuntar a cualquiera.
+        // Cada uno se apunta a sí mismo; los adultos, también a su familia;
+        // un admin, a cualquiera.
         allow create: if isMember()
           && validNewTap()
-          && (request.resource.data.pid == myPid() || isAdmin());
+          && (isAdmin() || canTapFor(request.resource.data.pid));
 
-        // Deshacer: el propio, solo en los primeros segundos. Admins: siempre.
+        // Deshacer: quien lo apuntó, solo en los primeros segundos. Admins: siempre.
         allow update: if isMember()
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['undone'])
           && request.resource.data.undone is bool
           && (
             isAdmin()
-            || (resource.data.pid == myPid()
+            || (resource.data.by == myPid()
                 && resource.data.undone == false
                 && request.resource.data.undone == true
                 && request.time < resource.data.ts + duration.value(15, 's'))
