@@ -305,7 +305,7 @@ function pintarMe() {
     </div>
     <div class="mini-stats">
       <div><span>Hoy</span><b>${totalHoy.n} · ${eur(totalHoy.eur)}</b></div>
-      <div><span>Temporada</span><b>${total.n} · ${eur(total.eur)}</b></div>
+      <div><span>Total</span><b>${total.n} · ${eur(total.eur)}</b></div>
     </div>`;
 
   // Para quién
@@ -342,7 +342,7 @@ function pintarMe() {
     $("#me-familia").innerHTML = fam.map((m) => {
       const c = cuenta(m.id), ch = cuenta(m.id, d);
       return `<li><span class="quien"><span class="avatar${m.kid ? " nino" : ""}">${esc(inicial(m.name))}</span>
-        <span class="dos"><span>${m.id === S.pid ? "Tú" : esc(m.name)}</span><small>hoy ${ch.n} · temporada ${c.n}</small></span></span>
+        <span class="dos"><span>${m.id === S.pid ? "Tú" : esc(m.name)}</span><small>hoy ${ch.n} · total ${c.n}</small></span></span>
         <span class="importe">${eur(c.eur)}</span></li>`;
     }).join("");
   }
@@ -435,7 +435,7 @@ $("#nav").addEventListener("click", (e) => {
 function pintarCuentas() {
   const dias = [...new Set(validos().map((t) => t.dia))].sort().reverse();
   if (S.dia !== "todos" && !dias.includes(S.dia)) S.dia = "todos";
-  $("#c-dias").innerHTML = `<button data-dia="todos" class="${S.dia === "todos" ? "on" : ""}">Toda la temporada</button>` +
+  $("#c-dias").innerHTML = `<button data-dia="todos" class="${S.dia === "todos" ? "on" : ""}">Total</button>` +
     dias.map((d) => `<button data-dia="${d}" class="${d === S.dia ? "on" : ""}">${esc(fmtDiaCorto(d))}</button>`).join("");
   const f = S.dia === "todos" ? null : S.dia;
 
