@@ -1,0 +1,109 @@
+:root {
+  color-scheme: light dark;
+  --pino: #0e3b2c; --pino2: #15503c; --rojo: #e5383b; --oro: #f4c95d; --nieve: #fff;
+  --bg: light-dark(#f4f6f2, #0a1711);
+  --card: light-dark(#fff, #12241c);
+  --ink: light-dark(#13201a, #e8efe9);
+  --mute: light-dark(#5b6a62, #9db0a4);
+  --line: light-dark(#dde4dd, #23382e);
+}
+* { box-sizing: border-box; min-width: 0; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 Inter, system-ui, sans-serif; overflow-x: clip; }
+h1, h2, h3 { font-family: Fredoka, Inter, sans-serif; line-height: 1.1; margin: 0 0 10px; }
+h2 { font-size: 24px; margin-top: 26px; }
+h3 { font-size: 19px; }
+button, input, select { font: inherit; font-size: 16px; }
+button { cursor: pointer; }
+:focus-visible { outline: 3px solid var(--oro); outline-offset: 2px; }
+[hidden] { display: none !important; }
+.wrap { max-width: 960px; margin: 0 auto; padding: 0 16px; }
+.scroll { overflow-x: auto; }
+.sub { color: var(--mute); margin: 0 0 12px; }
+.centro { text-align: center; justify-content: center; }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+/* Cabecera */
+header { background: var(--pino); color: var(--nieve); padding: calc(18px + env(safe-area-inset-top)) 0 0; }
+.titulo { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+header h1 { font-size: clamp(28px, 7vw, 40px); margin: 0; }
+#temporada { color: var(--oro); font-weight: 600; }
+#saludo { margin: 6px 0 14px; color: #cfe3d8; }
+nav { display: flex; gap: 4px; overflow-x: auto; }
+nav button { flex: none; background: transparent; color: #cfe3d8; border: 0; padding: 12px 14px; border-radius: 12px 12px 0 0; font-weight: 600; min-height: 44px; }
+nav button.on { background: var(--bg); color: var(--ink); }
+main { padding: 18px 16px 60px; }
+
+/* Tarjetas y botones */
+.tarjeta { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 18px; margin-bottom: 16px; }
+.aviso { color: var(--mute); text-align: center; padding: 40px 0; }
+.btn { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 16px; border-radius: 12px; border: 1px solid var(--pino); background: var(--pino); color: #fff; font-weight: 600; text-decoration: none; }
+.btn.sec { background: transparent; color: var(--ink); border-color: var(--line); }
+.btn.peligro { background: transparent; color: var(--rojo); border-color: var(--line); }
+.btn.peligro.seguro { background: var(--rojo); color: #fff; border-color: var(--rojo); }
+.btn.mini { min-height: 38px; padding: 0 12px; font-size: 14px; }
+label { display: inline-flex; flex-direction: column; gap: 4px; font-size: 14px; color: var(--mute); }
+label.check { flex-direction: row; align-items: center; gap: 8px; color: var(--ink); font-size: 15px; }
+label.check input { width: 22px; height: 22px; }
+input, select { min-height: 44px; padding: 0 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--ink); }
+form label { color: var(--mute); }
+#f-setup { display: grid; gap: 12px; margin-top: 12px; }
+.fila-controles { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; margin-bottom: 14px; }
+
+/* Botones de bebidas */
+.botones { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
+.bebida { position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-height: 120px; padding: 14px; border: 0; border-radius: 18px; background: var(--pino2); color: #fff; text-align: start; transition: transform .1s; }
+.bebida:active { transform: scale(.96); }
+.bebida .n { font: 700 42px/1 Fredoka, sans-serif; color: var(--oro); }
+.bebida .nm { font-weight: 600; }
+.bebida .pr { font-size: 13px; color: #b9d3c5; }
+.bebida .mas { position: absolute; right: 12px; top: 12px; width: 38px; height: 38px; border-radius: 50%; background: var(--rojo); display: grid; place-items: center; font: 700 26px/1 Fredoka, sans-serif; }
+.bebida.flash { outline: 3px solid var(--oro); }
+.leyenda { font-size: 13px; color: var(--mute); margin: 8px 0 0; }
+
+.resumen { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; margin-top: 18px; }
+.resumen div, .pagos div { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px; }
+.resumen b, .pagos b { display: block; font: 700 28px/1.1 Fredoka, sans-serif; }
+.resumen .total b { color: var(--rojo); }
+.resumen small, .pagos small { color: var(--mute); }
+.pagos { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; }
+.pagos b { color: var(--rojo); }
+
+ul.lista, ul.historial { list-style: none; margin: 0; padding: 0; }
+ul.lista li, ul.historial li { display: flex; gap: 10px; align-items: center; justify-content: space-between; padding: 10px 0; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.historial .anulado { text-decoration: line-through; color: var(--mute); }
+.historial .quien { font-weight: 600; }
+.historial small { color: var(--mute); }
+
+table { border-collapse: collapse; width: 100%; background: var(--card); border-radius: 14px; overflow: hidden; font-size: 15px; }
+th, td { padding: 9px 10px; text-align: end; border-bottom: 1px solid var(--line); white-space: nowrap; }
+th:first-child, td:first-child { text-align: start; }
+th { font-size: 13px; color: var(--mute); font-weight: 600; }
+tfoot td { font-weight: 700; border-bottom: 0; }
+td.tot { font-weight: 700; }
+
+/* Ajustes */
+details { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 2px 16px; margin-bottom: 14px; }
+summary { cursor: pointer; font: 600 20px/1 Fredoka, sans-serif; padding: 14px 0; min-height: 44px; }
+.persona, .fila-bebida, .fila-temp { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 12px 0; border-top: 1px solid var(--line); }
+.persona .nombre { flex: 1 1 140px; font-weight: 600; }
+.persona .etq { font-size: 12px; padding: 2px 8px; border-radius: 99px; background: var(--bg); color: var(--mute); font-weight: 500; margin-left: 4px; }
+.persona .etq.admin { background: var(--oro); color: #3a2c00; }
+.persona.inactiva .nombre { color: var(--mute); text-decoration: line-through; }
+.editor { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; padding: 10px; border-radius: 12px; background: var(--bg); }
+.fila-bebida input.nm { flex: 1 1 150px; }
+.fila-bebida input.pr { width: 100px; }
+.fila-temp .nombre { flex: 1 1 160px; }
+.alta { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; padding: 14px 0 16px; border-top: 1px solid var(--line); }
+.alta input[type=text], .alta input:not([type]) { flex: 1 1 160px; }
+.pista { margin-top: 20px; font-size: 15px; }
+
+/* Toast */
+#toast { position: fixed; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom)); transform: translateX(-50%); width: min(92vw, 460px); display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px 12px 18px; border-radius: 14px; background: #13201a; color: #fff; box-shadow: 0 8px 30px rgba(0,0,0,.3); z-index: 10; }
+#toast-btn { background: var(--oro); color: #3a2c00; border: 0; border-radius: 10px; min-height: 44px; padding: 0 16px; font-weight: 700; flex: none; }
+
+/* Diálogo del QR */
+dialog#qr { border: 0; border-radius: 20px; padding: 22px; width: min(94vw, 440px); background: var(--card); color: var(--ink); text-align: center; }
+dialog#qr::backdrop { background: rgba(5, 20, 14, .75); }
+#qr-codigo { background: #fff; border-radius: 14px; padding: 14px; margin: 8px auto 10px; max-width: 340px; }
+#qr-codigo svg, #qr-codigo img { width: 100%; height: auto; display: block; }
+dialog .cerrar { margin-top: 6px; width: 100%; }

@@ -1,0 +1,15 @@
+{
+  "name": "Bebidas de Navidad",
+  "short_name": "Bebidas",
+  "description": "Apunta lo que bebe cada uno en las reuniones de Navidad.",
+  "display": "standalone",
+  "scope": "./",
+  "background_color": "#0e3b2c",
+  "theme_color": "#0e3b2c",
+  "lang": "es",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

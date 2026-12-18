@@ -1,0 +1,115 @@
+rules_version = '2';
+
+// Reglas de seguridad de Bebidas de Navidad.
+//
+// Cada persona tiene un token secreto (el de su QR) guardado en keys/{token}.
+// El móvil inicia sesión de forma anónima y enlaza su uid con el token en
+// sessions/{uid}. A partir de ahí las reglas saben quién es y si es admin.
+// Borrar keys/{token} deja sin acceso a todos los móviles que usaban ese QR.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function docPath(p) { return path('/databases/' + database + '/documents/' + p); }
+    function sessionPath() { return docPath('sessions/' + request.auth.uid); }
+    function hasSession() { return signedIn() && exists(sessionPath()); }
+    function keyPath() { return docPath('keys/' + get(sessionPath()).data.token); }
+    function isMember() { return hasSession() && exists(keyPath()); }
+    function myPid() { return get(keyPath()).data.pid; }
+    function isAdmin() { return isMember() && get(keyPath()).data.role == 'admin'; }
+
+    // Solo la primera vez: se crea config/bootstrap junto con el primer admin.
+    function bootstrapping() {
+      return signedIn()
+        && !exists(docPath('config/bootstrap'))
+        && existsAfter(docPath('config/bootstrap'));
+    }
+
+    match /config/bootstrap {
+      allow read: if signedIn();
+      allow create: if signedIn();
+      allow update, delete: if false;
+    }
+
+    // Tokens de acceso. Se pueden leer de uno en uno si conoces el token,
+    // pero nunca listar.
+    match /keys/{token} {
+      allow get: if signedIn();
+      allow list: if false;
+      allow create: if isAdmin()
+        || (bootstrapping() && request.resource.data.role == 'admin');
+      allow update, delete: if isAdmin();
+    }
+
+    // Enlace entre la sesión anónima de un móvil y su token.
+    match /sessions/{uid} {
+      allow get: if signedIn() && request.auth.uid == uid;
+      allow create, update: if signedIn()
+        && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['token'])
+        && request.resource.data.token is string
+        && exists(docPath('keys/' + request.resource.data.token));
+      allow delete: if signedIn() && request.auth.uid == uid;
+    }
+
+    // Personas de la familia (nombre, quién paga lo suyo...).
+    match /members/{pid} {
+      allow read: if isMember();
+      allow create: if isAdmin() || bootstrapping();
+      allow update, delete: if isAdmin();
+    }
+
+    // Token de cada persona, para que los admins puedan enseñar su QR.
+    match /secrets/{pid} {
+      allow read: if isAdmin();
+      allow create: if isAdmin() || bootstrapping();
+      allow update, delete: if isAdmin();
+    }
+
+    match /seasons/{sid} {
+      allow read: if isMember();
+      allow write: if isAdmin();
+
+      match /drinks/{did} {
+        allow read: if isMember();
+        allow write: if isAdmin();
+      }
+
+      // Cada toque es un documento. Nadie los borra: se anulan con undone.
+      match /taps/{tid} {
+        function validNewTap() {
+          let d = request.resource.data;
+          return d.keys().hasOnly(['pid', 'did', 'ts', 'undone', 'by'])
+            && d.keys().hasAll(['pid', 'did', 'ts', 'undone', 'by'])
+            && d.ts == request.time
+            && d.undone == false
+            && d.by == myPid()
+            && exists(docPath('members/' + d.pid))
+            && exists(docPath('seasons/' + sid + '/drinks/' + d.did))
+            && get(docPath('seasons/' + sid)).data.active == true;
+        }
+
+        allow read: if isMember();
+
+        // Cada uno se apunta solo a sí mismo; un admin puede apuntar a cualquiera.
+        allow create: if isMember()
+          && validNewTap()
+          && (request.resource.data.pid == myPid() || isAdmin());
+
+        // Deshacer: el propio, solo en los primeros segundos. Admins: siempre.
+        allow update: if isMember()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['undone'])
+          && request.resource.data.undone is bool
+          && (
+            isAdmin()
+            || (resource.data.pid == myPid()
+                && resource.data.undone == false
+                && request.resource.data.undone == true
+                && request.time < resource.data.ts + duration.value(15, 's'))
+          );
+
+        allow delete: if false;
+      }
+    }
+  }
+}
